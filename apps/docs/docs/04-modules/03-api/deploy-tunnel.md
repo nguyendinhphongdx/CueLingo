@@ -2,6 +2,8 @@
 
 > Phần: [API](./README.md) · Code: `infra/compose.tunnel.yml`, `infra/compose.tunnel.debug.yml`, `infra/.env.tunnel.example`, `infra/tunnel/` · Hồ sơ: [api-tunnel](../../06-delivery/2026-11-08-api-tunnel/02-plan.md) · Quyết định: [ADR 0011](../../08-adr/0011-deployment-containers-sg.md)
 
+> Beta đang chuyển sang [VPS dùng chung](./deploy-vps.md) ([ADR 0028](../../08-adr/0028-shared-vps.md)).
+
 API, worker và Postgres chạy bằng **một tệp Docker Compose** trên một máy (giai đoạn đầu là máy Mac của chủ sản phẩm). `cloudflared` nối ra Cloudflare, nên API có địa chỉ công khai HTTPS mà **không mở cổng nào** trên máy. Web (Cloudflare Pages) và app desktop chỉ biết địa chỉ API (ví dụ `https://api-cuelingo.<tên-miền>`); chuyển sang VPS chỉ là chạy lại đúng tệp này ở máy mới, web và app không phải đổi.
 
 ## Thành phần

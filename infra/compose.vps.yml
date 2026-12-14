@@ -1,0 +1,115 @@
+# CueLingo on the shared VPS (apps/docs/docs/04-modules/03-api/deploy-vps.md): no Postgres and no Caddy of its own.
+#   api      reached by the server's Caddy over the network "edge" as cuelingo-api:4000
+#   workers  pg-boss jobs
+# The database is the server's shared Postgres (network "db"), through DATABASE_URL in /opt/cuelingo/.env.
+# Nothing is published to the host. .github/workflows/deploy-api.yml sends this file and db/migrations to /opt/cuelingo.
+name: cuelingo
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '5'
+
+services:
+  # Applies pending migrations and exits. The deploy runs it before replacing anything.
+  migrate:
+    image: amacneil/dbmate:2
+    restart: 'no'
+    logging: *logging
+    command: ['--migrations-dir', '/db/migrations', '--no-dump-schema', 'up']
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}?sslmode=disable
+    volumes:
+      - ./db/migrations:/db/migrations:ro
+    networks:
+      - db
+
+  api:
+    image: ghcr.io/nguyendinhphongdx/cuelingo-api:${CUELINGO_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 768m
+    cpus: '1'
+    environment:
+      NODE_ENV: production
+      PORT: '4000'
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN in .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-resend}
+      MAIL_FROM: ${MAIL_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_URL: ${SMTP_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      PLAN_LIMITS: ${PLAN_LIMITS:-}
+      # Self-service upgrade by VietQR (ADR 0023). Leave the PayOS keys empty to hide the upgrade button.
+      PLAN_PRICES: ${PLAN_PRICES:-}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:-}
+      PAYOS_API_KEY: ${PAYOS_API_KEY:-}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-}
+      # New accounts need an invite code unless this is false (anyone can sign up with an email link).
+      INVITES_REQUIRED: ${INVITES_REQUIRED:-true}
+      AGENT_ENABLED: ${AGENT_ENABLED:-false}
+      AGENT_HTML_BLOCKS: 'false'
+      AI_AGENT_MODEL: ${AI_AGENT_MODEL:-}
+      MEETING_ASSIST_ENABLED: ${MEETING_ASSIST_ENABLED:-true}
+      AI_MEETING_ASK_MODEL: ${AI_MEETING_ASK_MODEL:-}
+      TTS_CACHE_DIR: /var/cache/cuelingo-tts
+    volumes:
+      - tts-cache:/var/cache/cuelingo-tts
+    networks:
+      edge:
+        aliases:
+          - cuelingo-api
+      db: {}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  workers:
+    image: ghcr.io/nguyendinhphongdx/cuelingo-workers:${CUELINGO_TAG:-latest}
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    cpus: '0.5'
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      PLAN_LIMITS: ${PLAN_LIMITS:-}
+      TTS_CACHE_DIR: /var/cache/cuelingo-tts
+    volumes:
+      - tts-cache:/var/cache/cuelingo-tts
+    networks:
+      - db
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+networks:
+  edge:
+    external: true
+  db:
+    external: true
+
+volumes:
+  tts-cache:
+    name: cuelingo-tts-cache
