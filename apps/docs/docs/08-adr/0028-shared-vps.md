@@ -1,6 +1,6 @@
 # 0028 · Beta: API, worker và database trên VPS dùng chung
 
-**Trạng thái:** Proposed · 2026-12-14 (chờ ghi nhà cung cấp và region)
+**Trạng thái:** Accepted · 2026-12-14
 
 ## Bối cảnh
 
@@ -15,7 +15,7 @@ Stack beta chạy trên Mac cá nhân ([ADR 0011](0011-deployment-containers-sg.
 
 ## Hệ quả
 
-- Nhà cung cấp VPS giữ dữ liệu người dùng (tài khoản, transcript đã lưu, bản sao lưu). Tên nhà cung cấp và region phải ghi vào [trang vận hành](../04-modules/03-api/deploy-vps.md) trước khi mời người thử.
+- Nhà cung cấp VPS là **VPSSieuToc**, máy đặt ở **Việt Nam**. Họ giữ dữ liệu người dùng (tài khoản, transcript đã lưu, bản sao lưu). Vận hành: [trang VPS](../04-modules/03-api/deploy-vps.md).
 - Khoá deploy của CueLingo dùng được Docker, tức ngang quyền root trên máy đang chạy cả app khác.
 - Một máy, một Postgres cho mọi app: nâng cấp hay sự cố ảnh hưởng tất cả.
 - Vẫn là giải pháp beta; đích ở ADR 0011 (Postgres managed, Singapore) không đổi.

@@ -31,4 +31,4 @@ Mỗi quyết định khó đảo ngược có một ADR: bối cảnh, quyết 
 | [0025](0025-goal-lessons-shared-content.md)           | Bài học theo mục tiêu: nội dung AI dùng chung, câu luyện gửi tới Gemini             | Accepted   |
 | [0026](0026-macos-fixed-signing-certificate.md)       | Ký bản beta macOS bằng chứng chỉ self-signed cố định                                | Proposed   |
 | [0027](0027-meeting-assist.md)                        | Trợ lý cùng họp: một lần gọi có truy hồi tất định, nội dung họp gửi tới Gemini      | Accepted   |
-| [0028](0028-shared-vps.md)                            | Beta: API, worker và database trên VPS dùng chung                                   | Proposed   |
+| [0028](0028-shared-vps.md)                            | Beta: API, worker và database trên VPS dùng chung                                   | Accepted   |

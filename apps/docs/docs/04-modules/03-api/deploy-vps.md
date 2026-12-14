@@ -4,7 +4,7 @@
 
 Máy chủ chạy một Caddy (80/443) và một Postgres cho nhiều app; cấu hình chung nằm ở repo `ai-video-studio`, thư mục `vps/`. CueLingo chỉ có `api`, `workers` và `migrate`, không mở cổng nào.
 
-**Nhà cung cấp VPS, region:** _chưa ghi — điền trước khi mời người thử._
+**Nhà cung cấp VPS, region:** VPSSieuToc, Việt Nam.
 
 ## Dựng lần đầu
 
