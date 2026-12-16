@@ -492,8 +492,15 @@ func resumeMic() {
     }
 }
 
-// Wait for "stop" on stdin (or EOF when the parent exits).
-while let line = readLine() {
+// Wait for "stop" on stdin (or EOF when the parent exits). `readLine` blocks, so it gets its own thread: on the
+// main actor it would hold up every task above (microphone start, model load) until the app happened to send a line.
+let commands = AsyncStream<String> { continuation in
+    Thread.detachNewThread {
+        while let line = readLine() { continuation.yield(line) }
+        continuation.finish()
+    }
+}
+for await line in commands {
     let command = line.trimmingCharacters(in: .whitespaces)
     if command == "stop" { break }
     if command == "mic off" { stopMic() }
