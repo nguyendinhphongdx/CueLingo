@@ -690,6 +690,11 @@ export function createSessionController({
         update({ micFailed: false, micPermission: null });
       return;
     }
+    if (event.state === 'ready' && captureProblemOf(event.message) === 'system') {
+      // The output device came back after the sidecar had given up on it.
+      if (snapshot.systemFailed) update({ systemFailed: false });
+      return;
+    }
     if (event.state !== 'error') return;
     const markMicFailed = (micPermission: MicPermissionProblem | null) => {
       const first = !snapshot.micFailed;

@@ -24,7 +24,8 @@ function fakeSource(initiallyMuted = false) {
       setMicMuted: vi.fn(async () => undefined),
       micMuted: vi.fn(async () => initiallyMuted),
     },
-    status: (message: string) => statusListener?.({ type: 'status', state: 'error', message }),
+    status: (message: string, state: AudioStatusEvent['state'] = 'error') =>
+      statusListener?.({ type: 'status', state, message }),
     emit: (muted: boolean) => listener?.({ type: 'mic', muted }),
     unlisten,
   };
@@ -67,6 +68,16 @@ describe('useMicMuted', () => {
     await act(async () => fake.status('microphone: denied'));
     expect(seen.current?.failed).toBe(true);
     await act(async () => fake.emit(false));
+    expect(seen.current?.failed).toBe(false);
+  });
+
+  it('can be switched off again once the microphone recovers by itself', async () => {
+    const fake = fakeSource();
+    const { seen, render } = mount(fake.source);
+    await render();
+    await act(async () => fake.status('microphone: device lost'));
+    expect(seen.current?.failed).toBe(true);
+    await act(async () => fake.status('microphone: authorized', 'ready'));
     expect(seen.current?.failed).toBe(false);
   });
 

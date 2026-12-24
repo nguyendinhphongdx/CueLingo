@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { native } from '../lib/native';
+import { micPermissionOf } from './capture-problems';
 
 type MicSource = Pick<typeof native, 'onMicState' | 'setMicMuted' | 'onAudioStatus' | 'micMuted'>;
 
@@ -34,6 +35,8 @@ export function useMicMuted(enabled = true, source: MicSource = native) {
       .then(keep);
     void source
       .onAudioStatus((event) => {
+        // Allowed during the meeting, or working again after its device came back.
+        if (micPermissionOf(event.message) === 'authorized') setFailed(false);
         if (event.state === 'error' && event.message?.startsWith('microphone:')) setFailed(true);
       })
       .then(keep);

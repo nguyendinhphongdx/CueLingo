@@ -720,6 +720,15 @@ describe('session controller', () => {
       expect(ctx.controller.getSnapshot()).toMatchObject({ micFailed: false, micPermission: null });
     });
 
+    it('clears the system audio warning when the output device comes back', async () => {
+      const ctx = setup();
+      await ctx.controller.start(3, 'en');
+      ctx.emitStatus(error('system audio: default device failed'));
+      expect(ctx.controller.getSnapshot()).toMatchObject({ systemFailed: true });
+      ctx.emitStatus({ type: 'status', state: 'ready', message: 'system audio: recording' });
+      expect(ctx.controller.getSnapshot()).toMatchObject({ systemFailed: false });
+    });
+
     it('clears on stop, unlistens, and starts clean next time', async () => {
       const ctx = setup();
       await ctx.controller.start(3, 'en');
