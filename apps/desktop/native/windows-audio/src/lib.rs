@@ -7,6 +7,7 @@
 //! how it is developed and tested. The logic modules are ports of the Swift ones; both copies are held to the
 //! shared vectors in `native/fixtures`.
 pub mod capture;
+pub mod echo;
 pub mod level;
 pub mod memory;
 pub mod modelctl;

@@ -1,7 +1,8 @@
 //! A run of the sidecar: model loading, the two pipelines, the stdin command loop, the closing report.
 //! Port of the second half of `Sources/Sidecar/main.swift`.
 use crate::capture::{Capture, CaptureError};
-use crate::pipeline::{Pipeline, Shared, Timing};
+use crate::echo::{EchoGate, EchoReference};
+use crate::pipeline::{Echo, Pipeline, Shared, Timing};
 use crate::protocol::{self, Out, ProgressGate};
 use crate::stats::percentile;
 use crate::stt::{self, ModelProvider, Timings, Transcriber};
@@ -130,8 +131,20 @@ impl Session {
         if let Some(json) = vocabulary {
             self.apply_vocabulary(json);
         }
-        let system_pipe = Arc::new(Pipeline::new("system", self.shared.clone()));
-        let mic_pipe = Arc::new(Pipeline::new("mic", self.shared.clone()));
+        let clock = Instant::now();
+        let played = Arc::new(EchoReference::default());
+        let system_pipe = Arc::new(Pipeline::with_echo(
+            "system",
+            self.shared.clone(),
+            clock,
+            Echo::Remember(played.clone()),
+        ));
+        let mic_pipe = Arc::new(Pipeline::with_echo(
+            "mic",
+            self.shared.clone(),
+            clock,
+            Echo::Drop(Box::new(Mutex::new(EchoGate::new(played)))),
+        ));
         let sink = |pipeline: &Arc<Pipeline>| {
             let pipeline = pipeline.clone();
             Box::new(move |samples: &[i16]| pipeline.feed(samples)) as crate::capture::SampleSink

@@ -110,4 +110,46 @@ final class SharedFixturesTests: XCTestCase {
             }
         }
     }
+
+    private func addVoice(_ into: inout [Double], seed: UInt32, atMs: Int, ms: Int, amplitude: Double) {
+        var state = seed, y = 0.0
+        for i in 0..<(ms * 16) {
+            state = state &* 1_664_525 &+ 1_013_904_223
+            y = 0.7 * y + 0.3 * (Double(state) / 2_147_483_648 - 1)
+            let beat = 0.6 + 0.4 * sin(2 * .pi * 4 * Double(i) / 16_000)
+            if atMs * 16 + i < into.count { into[atMs * 16 + i] += amplitude * y * beat / 0.25 }
+        }
+    }
+
+    private func addVoices(_ into: inout [Double], _ voices: Any?) {
+        for voice in voices as! [[String: NSNumber]] {
+            addVoice(
+                &into, seed: voice["seed"]!.uint32Value, atMs: voice["atMs"]!.intValue, ms: voice["ms"]!.intValue,
+                amplitude: voice["amplitude"]!.doubleValue)
+        }
+    }
+
+    func testEchoVectors() throws {
+        for item in try cases("echo.json") {
+            let cut = item["mic"] as! [String: NSNumber]
+            let from = cut["atMs"]!.intValue * 16, count = cut["ms"]!.intValue * 16
+            let length = from + count + 8_000
+            var system = [Double](repeating: 0, count: length), mic = system
+            addVoices(&system, item["system"])
+            if let echo = item["echo"] as? [String: NSNumber] {
+                let delay = echo["delayMs"]!.intValue * 16, gain = echo["gain"]!.doubleValue
+                func at(_ i: Int) -> Double { system.indices.contains(i) ? system[i] : 0 }
+                for t in 0..<length { mic[t] = gain * at(t - delay) + 0.5 * gain * at(t - delay - 112) }
+            }
+            addVoices(&mic, item["own"])
+            addVoice(&mic, seed: 99, atMs: 0, ms: length / 16, amplitude: 0.001)
+
+            let reference = EchoReference()
+            reference.append(system.map { Int16($0 * 32767) }, end: length)
+            let verdict = EchoGate(reference: reference).judge(
+                id: UUID(), samples: mic[from..<(from + count)].map { Float($0) }, start: from,
+                final: item["final"] as? Bool ?? true)
+            XCTAssertEqual(verdict.rawValue, item["expected"] as! String, item["name"] as! String)
+        }
+    }
 }
