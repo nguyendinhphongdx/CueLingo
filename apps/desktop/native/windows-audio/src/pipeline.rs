@@ -5,12 +5,14 @@
 //! Recognition runs on one worker thread per stream, in order, so a partial never lands after the final of
 //! its sentence. A partial that arrives while one is still queued or running is dropped (the next one is
 //! more up to date anyway); finals are never dropped.
+use crate::capture::Captured;
 use crate::echo::{EchoGate, EchoReference, Verdict};
 use crate::level::LevelMeter;
 use crate::pcm;
 use crate::protocol::{self, Out};
 use crate::segmenter::{Event, Segmenter, Utterance};
 use crate::stt::Transcriber;
+use crate::timeline::CaptureTimeline;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -43,9 +45,7 @@ struct Job {
 struct Front {
     segmenter: Segmenter,
     meter: LevelMeter,
-    fed: i64,
-    /// Clock position of the segmenter's sample zero, as of the latest buffer.
-    origin: i64,
+    timeline: CaptureTimeline,
 }
 
 /// What a pipeline does about the loudspeaker being heard again by the microphone.
@@ -98,8 +98,7 @@ impl Pipeline {
             front: Mutex::new(Front {
                 segmenter: Segmenter::default(),
                 meter: LevelMeter::default(),
-                fed: 0,
-                origin: 0,
+                timeline: CaptureTimeline::default(),
             }),
             clock,
             echo,
@@ -124,8 +123,10 @@ impl Pipeline {
             let Ok(mut front) = self.front.lock() else {
                 return;
             };
-            front.fed += samples.len() as i64;
-            front.origin = now_ms * 16 - front.fed;
+            let missing = front.timeline.add(samples.len(), now_ms * 16);
+            if missing > 0 {
+                front.segmenter.skip(missing);
+            }
             let level = front.meter.add(samples, now_ms);
             if cloud {
                 front.segmenter.set_limits(
@@ -148,30 +149,33 @@ impl Pipeline {
         }
     }
 
-    /// Sends the sentence in progress for recognition and goes on listening (the microphone was switched
-    /// off for a while). Unlike `finish`, the pipeline keeps working afterwards.
-    pub fn flush(&self) {
+    /// What a capture reports, as it happens.
+    pub fn take(&self, captured: Captured) {
+        match captured {
+            Captured::Samples(samples) => self.feed(samples),
+            Captured::Closed => self.close(),
+        }
+    }
+
+    /// The capture stopped delivering, for good or for a while: sends the sentence in progress for
+    /// recognition. The time until the next buffer counts, so later sentences stay in their place.
+    pub fn close(&self) {
         let events = self
             .front
             .lock()
-            .map(|mut f| f.segmenter.flush())
+            .map(|mut f| {
+                f.timeline.close();
+                f.segmenter.flush()
+            })
             .unwrap_or_default();
         for event in events {
             self.handle(event);
         }
     }
 
-    /// Time that passed without audio: later sentences keep their place on the meeting's timeline.
-    pub fn skip_ms(&self, ms: usize) {
-        if let Ok(mut front) = self.front.lock() {
-            front.segmenter.skip(ms * 16);
-            front.fed += (ms * 16) as i64;
-        }
-    }
-
     /// Flushes the sentence in progress and waits until everything queued has been recognised and printed.
     pub fn finish(&self) {
-        self.flush();
+        self.close();
         // Closing the queue lets the worker run what is left and end.
         if let Ok(mut jobs) = self.jobs.lock() {
             jobs.take();
@@ -226,7 +230,11 @@ impl Pipeline {
         let Echo::Drop(gate) = &self.echo else {
             return true;
         };
-        let origin = self.front.lock().map(|f| f.origin).unwrap_or_default();
+        let origin = self
+            .front
+            .lock()
+            .map(|f| f.timeline.origin())
+            .unwrap_or_default();
         let start = origin + utterance.start_ms * 16;
         gate.lock().map_or(true, |mut gate| {
             gate.judge(&utterance.id, &utterance.samples, start, !partial) == Verdict::Own

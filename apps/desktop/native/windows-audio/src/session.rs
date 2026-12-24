@@ -1,6 +1,6 @@
 //! A run of the sidecar: model loading, the two pipelines, the stdin command loop, the closing report.
 //! Port of the second half of `Sources/Sidecar/main.swift`.
-use crate::capture::{Capture, CaptureError};
+use crate::capture::{Capture, CaptureError, Captured};
 use crate::echo::{EchoGate, EchoReference};
 use crate::pipeline::{Echo, Pipeline, Shared, Timing};
 use crate::protocol::{self, Out, ProgressGate};
@@ -147,7 +147,8 @@ impl Session {
         ));
         let sink = |pipeline: &Arc<Pipeline>| {
             let pipeline = pipeline.clone();
-            Box::new(move |samples: &[i16]| pipeline.feed(samples)) as crate::capture::SampleSink
+            Box::new(move |captured: Captured| pipeline.take(captured))
+                as crate::capture::SampleSink
         };
         if let Err(e) = system.start(sink(&system_pipe)) {
             out.status("error", &format!("system audio: {e}"));
@@ -164,25 +165,18 @@ impl Session {
 
         // `mic off` closes the microphone (and flushes the sentence in progress), `mic on` reopens it; the
         // answer is a `mic` line, sent only once the microphone really is in that state.
-        let mut muted_at: Option<std::time::Instant> = None;
         wait_for_stop(input, |command| {
             if command == "mic off" {
                 if mic_open {
                     mic.stop();
-                    mic_pipe.flush();
+                    mic_pipe.close();
                     mic_open = false;
-                    muted_at = Some(std::time::Instant::now());
                 }
                 out.emit(protocol::mic(true));
             } else if command == "mic on" {
                 if !mic_open {
                     match mic.start(sink(&mic_pipe)) {
-                        Ok(()) => {
-                            mic_open = true;
-                            if let Some(since) = muted_at.take() {
-                                mic_pipe.skip_ms(since.elapsed().as_millis() as usize);
-                            }
-                        }
+                        Ok(()) => mic_open = true,
                         Err(e) => out.status("error", &format!("microphone: {e}")),
                     }
                 }

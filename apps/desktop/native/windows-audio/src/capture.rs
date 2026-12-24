@@ -3,11 +3,19 @@
 //! says so instead of staying silent.
 use std::fmt;
 
-/// Called with 16 kHz mono Int16 chunks, from the capture thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Captured<'a> {
+    /// 16 kHz mono Int16.
+    Samples(&'a [i16]),
+    /// Nothing is being recorded until the next samples: the device is being reopened, or delivers nothing.
+    Closed,
+}
+
+/// Called with what was captured, from the capture thread.
 ///
 /// The callback must not allocate, block on I/O or log per chunk (it can run on a real-time audio thread):
 /// implementations copy into a pre-sized ring and a worker thread does the segmenting and recognition.
-pub type SampleSink = Box<dyn FnMut(&[i16]) + Send>;
+pub type SampleSink = Box<dyn FnMut(Captured) + Send>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureError {

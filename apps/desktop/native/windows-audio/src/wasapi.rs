@@ -8,8 +8,9 @@
 //! Each capture owns one thread, because a cpal `Stream` is not `Send`: the thread opens the stream, drains
 //! what the audio callback queued every 20 ms, resamples it and calls the sink. The audio callback itself only
 //! copies into a pre-sized queue (no allocation, no I/O). When the stream errors or the default device
-//! changes, the thread reopens it on the schedule of `reopen::retry_delay`.
-use crate::capture::{Capture, CaptureError, SampleSink};
+//! changes, the thread reopens it on the schedule of `reopen::retry_delay` and tells the sink that nothing was
+//! recorded meanwhile.
+use crate::capture::{Capture, CaptureError, Captured, SampleSink};
 use crate::permissions;
 use crate::pump::Pump;
 use crate::reopen::retry_delay;
@@ -251,7 +252,7 @@ fn pump_loop(
     stop: &AtomicBool,
     delivered: &mut bool,
 ) -> Ended {
-    let Some(mut pump) = Pump::new(opened.rate, opened.channels) else {
+    let Some(mut pump) = Pump::new(opened.rate, opened.channels, Instant::now()) else {
         return Ended::Broken("unusable device format".into());
     };
     let mut chunk: Vec<f32> = Vec::with_capacity(QUEUE_SAMPLES);
@@ -271,8 +272,8 @@ fn pump_loop(
         if let Ok(mut samples) = queue.samples.lock() {
             std::mem::swap(&mut *samples, &mut chunk);
         }
+        pump.push(&chunk, Instant::now(), sink);
         if !chunk.is_empty() {
-            pump.push(&chunk, sink);
             chunk.clear();
             *delivered = true;
         }
@@ -319,7 +320,10 @@ fn run(
                 }
                 match ended {
                     Ended::Stopped => return,
-                    Ended::Broken(why) => say(&why),
+                    Ended::Broken(why) => {
+                        sink(Captured::Closed);
+                        say(&why);
+                    }
                 }
             }
             Err(e) if !announced => {
