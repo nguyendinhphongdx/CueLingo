@@ -110,7 +110,23 @@ final class RecognitionMode: @unchecked Sendable {
 }
 let mode = RecognitionMode()
 
+/// One clock for both streams, in 16 kHz samples: the streams start at different moments, so counting each one's own
+/// samples would not say which system audio was playing during a microphone sentence.
+let captureClock = DispatchTime.now()
+func capturePosition() -> Int {
+    Int((DispatchTime.now().uptimeNanoseconds - captureClock.uptimeNanoseconds) / 62_500)
+}
+
 final class Pipeline: @unchecked Sendable {
+    /// What the pipeline does about the loudspeaker being heard again by the microphone.
+    enum Echo {
+        case ignore
+        /// System audio: remember it for the microphone to compare with.
+        case remember(EchoReference)
+        /// Microphone: drop sentences that are only the loudspeaker.
+        case drop(EchoGate)
+    }
+
     let stream: String
     let segmenter = UtteranceSegmenter()
     let transcriber: Transcriber
@@ -125,12 +141,17 @@ final class Pipeline: @unchecked Sendable {
     /// and utterance cutting run from the first sample.
     private var ready: Bool
     private var backlog = UtteranceBacklog()
+    private let echo: Echo
+    private var timeline = CaptureTimeline()
 
-    init(stream: String, transcriber: Transcriber, probe: LanguageProbe? = nil, ready: Bool = false) {
+    init(
+        stream: String, transcriber: Transcriber, probe: LanguageProbe? = nil, ready: Bool = false, echo: Echo = .ignore
+    ) {
         self.stream = stream
         self.transcriber = transcriber
         self.probe = probe
         self.ready = ready
+        self.echo = echo
     }
 
     /// The model is loaded: recognise what was kept, in order, then switch to live handling. New utterances that
@@ -154,7 +175,11 @@ final class Pipeline: @unchecked Sendable {
 
     func feed(_ samples: [Int16]) {
         let cloud = mode.cloud
+        let position = capturePosition()
+        if case .remember(let reference) = echo { reference.append(samples, end: position) }
         lock.lock()
+        let missing = timeline.add(samples.count, position: position)
+        if missing > 0 { segmenter.skip(samples: missing) }
         let nowMs = Int((DispatchTime.now().uptimeNanoseconds - clock.uptimeNanoseconds) / 1_000_000)
         let level = meter.add(samples, nowMs: nowMs)
         if cloud {
@@ -177,18 +202,14 @@ final class Pipeline: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The capture is closed, for good or until the device is reopened or the microphone is switched on: ends the
+    /// sentence in progress. The time until the next buffer counts, so later sentences stay in their place.
     func finish() {
         lock.lock()
+        timeline.close()
         let events = segmenter.flush()
         lock.unlock()
         for event in events { handle(event) }
-    }
-
-    /// Time that passed without audio (the microphone was off): keeps later sentences at the right time.
-    func skip(ms: Int) {
-        lock.lock()
-        segmenter.skip(samples: ms * 16)
-        lock.unlock()
     }
 
     private func handle(_ event: UtteranceSegmenter.Event) {
@@ -197,6 +218,9 @@ final class Pipeline: @unchecked Sendable {
         case .partial(let u): (utterance, partial) = (u, true)
         case .final(let u): (utterance, partial) = (u, false)
         }
+        // Before anything is kept, recognised or sent: an echo costs no recognition and never leaves this machine.
+        // A partial that cannot be told yet is held back; its next one comes within a second.
+        guard isWorthShowing(utterance, partial: partial) else { return }
         lock.lock()
         if !ready {
             // Still loading: keep the sentence, drop the live partial (the final comes later).
@@ -217,6 +241,14 @@ final class Pipeline: @unchecked Sendable {
                 await process(utterance, partial: partial)
             }
         }
+    }
+
+    private func isWorthShowing(_ utterance: UtteranceSegmenter.Utterance, partial: Bool) -> Bool {
+        guard case .drop(let gate) = echo else { return true }
+        lock.lock()
+        let start = timeline.origin + utterance.startMs * 16
+        lock.unlock()
+        return gate.judge(id: utterance.id, samples: utterance.samples, start: start, final: !partial) == .own
     }
 
     private func process(_ utterance: UtteranceSegmenter.Utterance, partial: Bool) async {
@@ -420,22 +452,38 @@ if case .file(let path) = sidecarMode {
 // A meeting: capture starts first, the model loads alongside. Levels and utterance cutting run from the first
 // sample; sentences finished before the model is ready wait in a 60 s memory backlog and come out in order.
 mode.cloud = SpeechModels.isCloud(startLanguage)
-let system = Pipeline(stream: "system", transcriber: transcriber, probe: probe)
-let mic = Pipeline(stream: "mic", transcriber: transcriber)
+let playedAudio = EchoReference()
+let system = Pipeline(stream: "system", transcriber: transcriber, probe: probe, echo: .remember(playedAudio))
+let mic = Pipeline(stream: "mic", transcriber: transcriber, echo: .drop(EchoGate(reference: playedAudio)))
 let tap = SystemAudioTap()
 let micCapture = MicCapture()
-do { try tap.start { system.feed($0) } } catch { status("error", "system audio: \(error)") }
+do {
+    try tap.start(
+        onFailure: { status("error", "system audio: \($0)") },
+        onRecovery: { status("ready", "system audio: recording") },
+        onClosed: { system.finish() }
+    ) { system.feed($0) }
+} catch { status("error", "system audio: \(error)") }
 /// The mic can block on its permission prompt, so it starts off the main path and system captions never wait for it.
 /// Starting and stopping run on one serial queue, so a quick off/on never leaves the engine half open.
 let micQueue = DispatchQueue(label: "cuelingo.mic")
-nonisolated(unsafe) var mutedAt: DispatchTime?  // only touched on micQueue
+nonisolated(unsafe) var micMuted = false  // only touched on micQueue
+
+func openMic() throws {
+    try micCapture.start(
+        onFailure: { status("error", "microphone: \($0)") },
+        onRecovery: { status("ready", MicStatusMessage.authorized) },
+        onClosed: { mic.finish() }
+    ) { mic.feed($0) }
+}
 
 /// Starts the microphone according to its permission. Never blocks system captions: this runs on its own task.
 /// The parent shows a banner for the not-authorized messages (`micPermissionOf` in capture-problems.ts).
 func startMicrophone() async {
     func begin() {
         micQueue.async {
-            do { try micCapture.start { mic.feed($0) } } catch { status("error", "microphone: \(error)") }
+            guard !micMuted else { return }  // switched off while the permission dialog was open
+            do { try openMic() } catch { status("error", "microphone: \(error)") }
         }
     }
     switch MicCapture.authorization() {
@@ -474,19 +522,17 @@ func stopMic() {
     micQueue.async {
         micCapture.stop()
         mic.finish()
-        // A repeated `mic off` must not move the moment the microphone really went quiet.
-        if mutedAt == nil { mutedAt = DispatchTime.now() }
+        micMuted = true
         emit(["type": "mic", "muted": true])
     }
 }
 func resumeMic() {
     micQueue.async {
+        micMuted = false
         do {
-            try micCapture.start { mic.feed($0) }
-            if let since = mutedAt {
-                mic.skip(ms: Int((DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds) / 1_000_000))
-                mutedAt = nil
-            }
+            try openMic()
+            // Clears a warning from before it was switched off.
+            if MicCapture.authorization() == .authorized { status("ready", MicStatusMessage.authorized) }
             emit(["type": "mic", "muted": false])
         } catch { status("error", "microphone: \(error)") }
     }

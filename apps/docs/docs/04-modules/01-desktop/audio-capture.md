@@ -23,10 +23,26 @@ Thu audio hệ thống (người khác) và mic (người dùng) thành hai lu�
 - `start(sources: [.system, .mic])` / `stop()`
 - Callback `onFrame(stream, pcm, tsMs)` và `onSpeech(stream, .start|.end, tsMs)`
 - `permissionStatus() -> {system, mic}`
+- **Đổi thiết bị giữa cuộc họp (macOS):** mở mic của tai nghe Bluetooth làm tai nghe tụt từ 48 kHz xuống 16 kHz, nhưng Process Tap vẫn khai 48 kHz (đo trên AirPods Pro). Vì vậy `SystemAudioTap` lấy tần số từ thiết bị gộp và theo dõi nó; đọc `kAudioTapPropertyFormat` thôi thì âm thanh bị nhanh gấp 3. Đổi thiết bị ra hoặc vào mặc định thì luồng tương ứng tự mở lại (`Reopener`); mic đang tắt không tự bật. Mở lại liên tiếp thì giãn dần tới 8 s, vì mở mic Bluetooth tự nó cũng làm thiết bị đổi. Hỏng 6 lần thì báo `system audio:` / `microphone:` một lần rồi vẫn thử mỗi 8 s; chạy lại được thì phát `status ready "system audio: recording"` hoặc `"microphone: authorized"` để app bỏ cảnh báo. Khoảng không thu được (thường khoảng 1 s) được cộng vào thời gian của câu sau (`CaptureTimeline`); chỉ cộng khi bộ thu báo đã đóng, vì buffer đến trễ không phải là tiếng bị mất. **Windows:** mới bù khi tắt/bật mic, chưa bù khi WASAPI mở lại thiết bị.
 - **Quyền micro:** sidecar có `--permissions` (đọc), `--request-microphone` (hiện hộp thoại lần đầu rồi in kết quả). Khi họp, trước khi mở `AVAudioEngine` sidecar đọc quyền: `authorized` thì thu; `denied` thì phát `status error "microphone: not authorized (denied)"`; `notDetermined` thì phát `…(undetermined)` rồi xin quyền tại chỗ, được cấp thì phát `status ready "microphone: authorized"` và thu. Ba chuỗi này cố định (app so khớp, xem `micPermissionOf`). Âm thanh hệ thống không phụ thuộc micro.
 - **Quyền âm thanh hệ thống:** không có API đọc, nên `--check-system-audio` bật tap, phát `Ping.aiff` mỗi 2 s tối đa 12 s (đủ để người dùng bấm Cho phép lần đầu) và trả `granted` ngay khi nghe được, hết giờ thì `silent`.
 - **Entitlements:** hardened runtime cần `com.apple.security.device.audio-input`, nếu thiếu macOS từ chối micro mà không hỏi (ADR [0026](../../08-adr/0026-macos-fixed-signing-certificate.md))
 - Được gọi từ `tauri-core` qua FFI (swift-rs) hoặc Tauri plugin
+
+## Lọc tiếng vọng (loa ngoài)
+
+Dùng loa ngoài thì mic thu lại tiếng người kia. Sidecar bỏ câu `mic` nào chỉ là tiếng loa, **trước khi** nhận dạng hoặc gửi đám mây, nên câu đó không được dịch, không vào trợ lý hay debrief, không trừ hạn mức. Giao thức không đổi.
+
+| Phần            | Code                                              | Việc                                                                                                                                                                                                                                                                                                    |
+| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EchoReference` | `Sources/LocalSTT/EchoGate.swift` · `src/echo.rs` | Giữ 30 giây âm thanh hệ thống gần nhất, chỉ trong bộ nhớ, đặt trên **đồng hồ chung** của hai luồng (hai luồng bắt đầu lệch nhau 0,2 giây trở lên nên không so được bằng `startMs`)                                                                                                                      |
+| `EchoGate`      | cùng file                                         | Xét từng giây của câu mic: tìm độ trễ (GCC-PHAT, mic trễ hơn loa tối đa 500 ms, sớm hơn tối đa 50 ms), ước lượng đường loa → mic, đo phần năng lượng mic mà loa không giải thích được. Trên 30% ở bất kỳ giây nào, hoặc hai bước 50 ms liền nhau còn lại trên một nửa, thì **cả câu** là của người dùng |
+
+- **Nghi ngờ thì giữ.** Người dùng nói đè lên tiếng loa thì câu được giữ, có thể kèm vài chữ của người kia. **Giới hạn:** từ rất ngắn mà không to hơn tiếng vọng vẫn có thể mất (số đo trong hồ sơ `2026-12-21-mic-echo-dedupe`).
+- **Giọng mình vọng về** từ máy người kia hoặc từ chế độ nghe lại mic đến **sau** mic nên không bị coi là vọng của loa; chế độ nghe lại trễ dưới 50 ms thì không phân biệt được.
+- **Bản tạm (`partial`) của mic** chờ đủ 1 giây tiếng mới hiện khi bên kia đang phát; bên kia im lặng thì hiện ngay. Câu chốt không chậm thêm (khoảng 10 ms cho mỗi giây tiếng ở bản Rust release).
+- **Ngưỡng** đo trên một máy MacBook, một giọng: chỉ vọng 3–9%, nói đè 66–83%. Loa rè hoặc phòng vang có thể làm lọt câu vọng.
+- Thanh mức âm của mic vẫn nhảy theo tiếng loa.
 
 ## Bản Windows (`native/windows-audio`)
 
@@ -45,7 +61,7 @@ Chạy được và kiểm được trên Mac (không cần Windows): `cargo tes
 
 ## Vector kiểm chung Swift và Rust
 
-Hai bản cài đặt, một hành vi: `apps/desktop/native/fixtures/{segmenter,level,pcm,vocabulary}.json` do **cả hai** bộ test đọc (`SharedFixturesTests.swift` cho `swift test`, `tests/fixtures.rs` cho `cargo test`). Đổi hành vi tách câu, đo mức, đóng gói PCM hay sửa thuật ngữ ở một bên mà không đổi bên kia thì một trong hai bộ test đỏ. Muốn đổi hành vi: sửa vector trước, rồi sửa cả hai bên.
+Hai bản cài đặt, một hành vi: `apps/desktop/native/fixtures/{segmenter,level,pcm,vocabulary,echo}.json` do **cả hai** bộ test đọc (`SharedFixturesTests.swift` cho `swift test`, `tests/fixtures.rs` cho `cargo test`). Đổi hành vi tách câu, đo mức, đóng gói PCM hay sửa thuật ngữ ở một bên mà không đổi bên kia thì một trong hai bộ test đỏ. Muốn đổi hành vi: sửa vector trước, rồi sửa cả hai bên.
 
 ## Phụ thuộc
 

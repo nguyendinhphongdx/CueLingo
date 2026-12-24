@@ -1,0 +1,391 @@
+{
+  "about": "Shared by SharedFixturesTests (Swift) and tests/fixtures.rs (Rust). 16 kHz. voice(seed, ms, amplitude): s = seed; for each sample i, s = (s * 1664525 + 1013904223) mod 2^32, y = 0.7 * y + 0.3 * (s / 2^31 - 1), value = amplitude * y * (0.6 + 0.4 * sin(2 pi * 4 * i / 16000)) / 0.25. All voices start at atMs on the shared clock. system = sum of its voices as Int16, appended in one buffer from 0 to the end of the case (mic end + 500 ms). echo = gain * system[t - delay] + 0.5 * gain * system[t - delay - 7 ms]; null = none. mic = echo + own voices + voice(99, amplitude 0.001) as noise, cut to `mic`. expected = the verdict of one judge call; final defaults to true.",
+  "cases": [
+    {
+      "name": "loudspeaker heard again",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "echo"
+    },
+    {
+      "name": "heard again late, in a long room",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 3600,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 400,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "echo"
+    },
+    {
+      "name": "microphone buffers arrive ahead of the system audio",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": -30,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "echo"
+    },
+    {
+      "name": "short echo",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 700,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 700
+      },
+      "expected": "echo"
+    },
+    {
+      "name": "user talks over the loudspeaker all the time",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.03
+        }
+      ],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own"
+    },
+    {
+      "name": "user talks over the loudspeaker for the last second only",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 4000,
+          "ms": 1000,
+          "amplitude": 0.03
+        }
+      ],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own"
+    },
+    {
+      "name": "headphones: both talk, nothing leaks",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": null,
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.05
+        }
+      ],
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own"
+    },
+    {
+      "name": "nobody talks on the other side",
+      "system": [],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 1000,
+          "ms": 2000,
+          "amplitude": 0.05
+        }
+      ],
+      "mic": {
+        "atMs": 1000,
+        "ms": 2000
+      },
+      "expected": "own"
+    },
+    {
+      "name": "user repeats the same words three seconds later",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 2000,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": null,
+      "own": [
+        {
+          "seed": 1,
+          "atMs": 6000,
+          "ms": 2000,
+          "amplitude": 0.05
+        }
+      ],
+      "mic": {
+        "atMs": 6000,
+        "ms": 2000
+      },
+      "expected": "own"
+    },
+    {
+      "name": "sentence in progress, under a second of echo",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 700,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 700
+      },
+      "expected": "undecided",
+      "final": false
+    },
+    {
+      "name": "sentence in progress, echo so far",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 1500,
+          "amplitude": 0.15
+        }
+      ],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [],
+      "mic": {
+        "atMs": 1000,
+        "ms": 1500
+      },
+      "expected": "echo",
+      "final": false
+    },
+    {
+      "name": "sentence in progress, other side silent",
+      "system": [],
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 1000,
+          "ms": 700,
+          "amplitude": 0.05
+        }
+      ],
+      "mic": {
+        "atMs": 1000,
+        "ms": 700
+      },
+      "expected": "own",
+      "final": false
+    },
+    {
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "name": "a 200 ms word over the loudspeaker",
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 2400,
+          "ms": 200,
+          "amplitude": 0.03
+        }
+      ]
+    },
+    {
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "name": "a 200 ms word across the edge between two seconds",
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 2900,
+          "ms": 200,
+          "amplitude": 0.036
+        }
+      ]
+    },
+    {
+      "echo": {
+        "delayMs": 100,
+        "gain": 0.12
+      },
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.15
+        }
+      ],
+      "name": "a 400 ms word as loud as the echo",
+      "own": [
+        {
+          "seed": 2,
+          "atMs": 2300,
+          "ms": 400,
+          "amplitude": 0.025
+        }
+      ]
+    },
+    {
+      "echo": null,
+      "mic": {
+        "atMs": 1000,
+        "ms": 4000
+      },
+      "expected": "own",
+      "system": [
+        {
+          "seed": 1,
+          "atMs": 1300,
+          "ms": 3700,
+          "amplitude": 0.15
+        }
+      ],
+      "name": "the user's own voice coming back from the other side",
+      "own": [
+        {
+          "seed": 1,
+          "atMs": 1000,
+          "ms": 4000,
+          "amplitude": 0.05
+        }
+      ]
+    }
+  ]
+}
