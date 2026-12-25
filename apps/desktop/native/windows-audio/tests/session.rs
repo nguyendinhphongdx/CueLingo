@@ -1,6 +1,6 @@
 //! The sidecar end to end without a model or a device: a fake recognizer and fake captures drive a whole
 //! session and the test reads the protocol lines it prints.
-use cuelingo_audio::capture::{Capture, CaptureError, SampleSink, Unavailable};
+use cuelingo_audio::capture::{Capture, CaptureError, Captured, SampleSink, Unavailable};
 use cuelingo_audio::pcm;
 use cuelingo_audio::protocol::Out;
 use cuelingo_audio::session::{FileOptions, Session, NOT_YET};
@@ -120,7 +120,7 @@ struct Scripted(Vec<Vec<i16>>);
 impl Capture for Scripted {
     fn start(&mut self, mut sink: SampleSink) -> Result<(), CaptureError> {
         for chunk in &self.0 {
-            sink(chunk);
+            sink(Captured::Samples(chunk));
         }
         Ok(())
     }
@@ -662,7 +662,7 @@ struct ReplayMic(Vec<Vec<i16>>);
 impl Capture for ReplayMic {
     fn start(&mut self, mut sink: SampleSink) -> Result<(), CaptureError> {
         for chunk in &self.0 {
-            sink(chunk);
+            sink(Captured::Samples(chunk));
         }
         Ok(())
     }

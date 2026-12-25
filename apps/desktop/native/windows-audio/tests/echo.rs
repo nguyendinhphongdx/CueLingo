@@ -134,9 +134,8 @@ fn echo_is_still_found_after_the_microphone_was_off() {
     let system = voice(1, 0.6);
     meeting.play(&system, &echo_of(&system, 90), 0, 0);
     // Off for three seconds while the other side goes on talking, then on again.
-    meeting.mic.flush();
+    meeting.mic.close();
     meeting.play(&voice(4, 0.6), &[], 3_000, 0);
-    meeting.mic.skip_ms(3_000);
     let system = voice(5, 0.6);
     meeting.play(&system, &echo_of(&system, 90), 6_000, 0);
     assert_eq!(meeting.utterances("mic"), vec![]);
@@ -156,4 +155,38 @@ fn echo_is_still_found_after_system_buffers_came_late_all_at_once() {
     let system = voice(1, 0.6);
     meeting.play(&system, &echo_of(&system, 90), 3_000, 0);
     assert_eq!(meeting.utterances("mic"), vec![]);
+}
+
+/// Whether each sentence starts where it was said, within 100 ms; it may carry 200 ms of what came before.
+fn starts_at(got: &[(i64, i64)], said: &[i64]) -> bool {
+    got.len() == said.len()
+        && got
+            .iter()
+            .zip(said)
+            .all(|((at, _), ms)| (ms - 300..=ms + 100).contains(at))
+}
+
+#[test]
+fn sentences_keep_their_time_after_the_output_device_was_reopened() {
+    let meeting = Meeting::new();
+    meeting.play(&voice(1, 0.6), &[], 0, 0);
+    // The device goes away one second into a sentence and is back seven seconds later.
+    meeting.play(&voice(2, 0.6)[..16_000], &[], 3_000, 0);
+    meeting.system.close();
+    meeting.play(&voice(3, 0.6), &[], 11_000, 0);
+    let got = meeting.utterances("system");
+    assert!(starts_at(&got, &[0, 3_000, 11_000]), "{got:?}");
+    // The sentence that was cut ends there; it does not wait for the device.
+    assert!((3_900..=4_100).contains(&got[1].1), "{got:?}");
+}
+
+#[test]
+fn both_streams_count_from_the_start_of_the_meeting() {
+    let meeting = Meeting::new();
+    meeting.play(&[], &voice(1, 0.3), 0, 0);
+    // Nothing plays, so no system audio is delivered, until half a minute in.
+    meeting.play(&voice(2, 0.6), &[], 30_000, 0);
+    let (mic, system) = (meeting.utterances("mic"), meeting.utterances("system"));
+    assert!(starts_at(&mic, &[0]), "{mic:?}");
+    assert!(starts_at(&system, &[30_000]), "{system:?}");
 }

@@ -22,6 +22,7 @@ pub mod segmenter;
 pub mod session;
 pub mod stats;
 pub mod stt;
+pub mod timeline;
 pub mod vocabulary;
 #[cfg(windows)]
 pub mod wasapi;
